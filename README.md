@@ -43,6 +43,7 @@ npx skills add ikatkov/agent-skills --all
 | `agent-browser` | Automate websites with the `agent-browser` CLI. |
 | `conventional-commits` | Write conventional commit messages and changelog-friendly commit history. |
 | `customize-devbox` | Customize a remote Ubuntu host. |
+| `doc-to-audiobook` | Turn a long document into a chaptered, verified audio companion with Gemini TTS, paced to a target wpm and served to your phone. |
 | `gemini-tts` | Generate speech with the Gemini API (narrator or two-speaker dialogue), with pacing, verification, and quota handling. |
 | `gemini-unwatermark` | Remove visible Gemini watermarks from local image files. |
 | `generate-map` | Turn place-heavy text into a GeoJSON map link. |

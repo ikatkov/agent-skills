@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Audiobook</title>
+<style>
+  :root {
+    --bg: #f7f6f2; --fg: #1d1d1b; --muted: #6b6a64; --card: #ffffff; --line: #e4e2da;
+    --accent: #2f5d8a; --accent-soft: #e6eef6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141518; --fg: #e9e8e3; --muted: #9a998f; --card: #1d1f23; --line: #2c2e33;
+            --accent: #8db7e0; --accent-soft: #22303d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 120px; }
+  h1 { font-size: 1.35rem; line-height: 1.3; margin: 8px 0 4px; }
+  .sub { color: var(--muted); font-size: .92rem; margin: 0 0 16px; }
+  .sub a { color: var(--accent); }
+  .player { position: sticky; top: 0; z-index: 5; background: var(--card); border: 1px solid var(--line);
+            border-radius: 14px; padding: 14px; margin-bottom: 18px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+  .now { font-weight: 600; font-size: .98rem; margin-bottom: 8px; min-height: 1.4em; }
+  .bar { display: flex; align-items: center; gap: 10px; }
+  .time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: .85rem; min-width: 92px; text-align: right; }
+  input[type=range] { flex: 1; accent-color: var(--accent); }
+  .controls { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; gap: 8px; flex-wrap: wrap; }
+  .btns { display: flex; gap: 8px; align-items: center; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--bg); color: var(--fg);
+           border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+  button.play { background: var(--accent); color: var(--card); border-color: var(--accent); min-width: 84px; font-weight: 600; }
+  .speeds button { padding: 6px 9px; font-size: .85rem; }
+  .speeds button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .wpm { color: var(--muted); font-size: .8rem; margin-top: 6px; }
+  ol.chapters { list-style: none; padding: 0; margin: 0; }
+  ol.chapters li { border: 1px solid var(--line); background: var(--card); border-radius: 12px; margin-bottom: 8px; }
+  .ch-head { display: flex; gap: 10px; align-items: baseline; padding: 11px 13px; cursor: pointer; }
+  .ch-head .t { flex: 1; }
+  .ch-head .ts { color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
+  li.cur { border-color: var(--accent); }
+  li.cur .ch-head .t { color: var(--accent); font-weight: 600; }
+  .ch-body { display: none; padding: 0 13px 6px; color: var(--fg); font-size: .95rem; }
+  li.open .ch-body { display: block; }
+  .ch-body p { margin: 0 0 10px; }
+  .toggle { color: var(--accent); font-size: .82rem; background: none; border: none; padding: 0 0 0 6px; }
+  footer { color: var(--muted); font-size: .8rem; margin-top: 24px; }
+  footer a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Loading…</h1>
+  <p class="sub" id="sub"></p>
+
+  <div class="player">
+    <div class="now" id="now">Loading…</div>
+    <div class="bar">
+      <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek">
+      <span class="time" id="time">0:00 / 0:00</span>
+    </div>
+    <div class="controls">
+      <div class="btns">
+        <button id="prev" title="Previous chapter">⏮</button>
+        <button id="back" title="Back 15 seconds">−15</button>
+        <button id="play" class="play">Play</button>
+        <button id="fwd" title="Forward 30 seconds">+30</button>
+        <button id="next" title="Next chapter">⏭</button>
+      </div>
+      <div class="btns speeds" id="speeds"></div>
+    </div>
+    <div class="wpm" id="wpm"></div>
+    <audio id="audio" preload="metadata"></audio>
+  </div>
+
+  <ol class="chapters" id="chapters"></ol>
+
+  <footer id="foot"></footer>
+</main>
+<script>
+const audio = document.getElementById('audio');
+const $ = id => document.getElementById(id);
+const SPEEDS = [0.9, 1, 1.1, 1.25, 1.5];
+let KEY = 'audiobook';
+let data, chapters = [], curIdx = -1, seeking = false;
+
+const fmt = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = String(s%60).padStart(2,'0');
+  return h ? `${h}:${String(m).padStart(2,'0')}:${x}` : `${m}:${x}`; };
+const state = () => JSON.parse(localStorage.getItem(KEY) || '{}');
+const save = patch => localStorage.setItem(KEY, JSON.stringify({ ...state(), ...patch }));
+
+function renderSpeeds() {
+  const box = $('speeds'); box.innerHTML = '';
+  for (const s of SPEEDS) {
+    const b = document.createElement('button');
+    b.textContent = s + '×'; b.className = audio.playbackRate === s ? 'on' : '';
+    b.onclick = () => { audio.playbackRate = s; save({ rate: s }); renderSpeeds(); };
+    box.appendChild(b);
+  }
+  const base = data ? data.wpm : 165;
+  $('wpm').textContent = `≈ ${Math.round(base * audio.playbackRate)} words per minute at ${audio.playbackRate}×`;
+}
+
+function chapterAt(t) { let i = 0; for (let k = 0; k < chapters.length; k++) if (t >= chapters[k].start - 0.05) i = k; return i; }
+
+function setCurrent(i) {
+  if (i === curIdx) return;
+  curIdx = i;
+  document.querySelectorAll('ol.chapters li').forEach((li, k) => li.classList.toggle('cur', k === i));
+  const ch = chapters[i];
+  $('now').textContent = ch ? ch.title : '';
+  if ('mediaSession' in navigator && ch) {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: ch.title, artist: data.title, album: data.source_label || data.title });
+  }
+}
+
+function goChapter(i) {
+  i = Math.max(0, Math.min(chapters.length - 1, i));
+  audio.currentTime = chapters[i].start + 0.01;
+  setCurrent(i);
+  audio.play();
+}
+
+function renderChapters() {
+  const ol = $('chapters'); ol.innerHTML = '';
+  chapters.forEach((ch, i) => {
+    const end = i + 1 < chapters.length ? chapters[i+1].start : data.duration;
+    const li = document.createElement('li');
+    li.innerHTML = `<div class="ch-head"><span class="t"></span><span class="ts">${fmt(ch.start)} · ${end - ch.start < 60 ? Math.round(end - ch.start) + ' s' : Math.round((end - ch.start) / 60) + ' min'}</span>
+      <button class="toggle">text</button></div><div class="ch-body"></div>`;
+    li.querySelector('.t').textContent = ch.title;
+    const body = li.querySelector('.ch-body');
+    for (const p of ch.paras) { const el = document.createElement('p'); el.textContent = p; body.appendChild(el); }
+    li.querySelector('.ch-head').onclick = e => {
+      if (e.target.classList.contains('toggle')) { li.classList.toggle('open'); return; }
+      goChapter(i);
+    };
+    ol.appendChild(li);
+  });
+}
+
+$('play').onclick = () => audio.paused ? audio.play() : audio.pause();
+$('back').onclick = () => { audio.currentTime = Math.max(0, audio.currentTime - 15); };
+$('fwd').onclick = () => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + 30); };
+$('prev').onclick = () => { const i = chapterAt(audio.currentTime);
+  goChapter(audio.currentTime - chapters[i].start > 4 ? i : i - 1); };
+$('next').onclick = () => goChapter(chapterAt(audio.currentTime) + 1);
+audio.onplay = () => { $('play').textContent = 'Pause'; };
+audio.onpause = () => { $('play').textContent = 'Play'; save({ t: audio.currentTime }); };
+
+const seek = $('seek');
+seek.oninput = () => { seeking = true; const d = audio.duration || data.duration;
+  $('time').textContent = `${fmt(seek.value / 1000 * d)} / ${fmt(d)}`; };
+seek.onchange = () => { audio.currentTime = seek.value / 1000 * (audio.duration || data.duration); seeking = false; };
+
+let lastSave = 0;
+audio.ontimeupdate = () => {
+  const d = audio.duration || data.duration, t = audio.currentTime;
+  if (!seeking) { seek.value = d ? t / d * 1000 : 0; $('time').textContent = `${fmt(t)} / ${fmt(d)}`; }
+  setCurrent(chapterAt(t));
+  if (Date.now() - lastSave > 5000) { save({ t }); lastSave = Date.now(); }
+};
+audio.onended = () => save({ t: 0 });
+
+if ('mediaSession' in navigator) {
+  navigator.mediaSession.setActionHandler('seekbackward', () => $('back').click());
+  navigator.mediaSession.setActionHandler('seekforward', () => $('fwd').click());
+  navigator.mediaSession.setActionHandler('previoustrack', () => $('prev').click());
+  navigator.mediaSession.setActionHandler('nexttrack', () => $('next').click());
+}
+
+fetch('chapters.json').then(r => r.json()).then(d => {
+  data = d; chapters = d.chapters;
+  KEY = 'audiobook:' + (d.title || location.pathname);
+  document.title = d.title; $('title').textContent = d.title;
+  const sub = $('sub'); sub.textContent = (d.subtitle || '') + ' ';
+  if (d.source_url) { const a = document.createElement('a'); a.href = d.source_url; a.target = '_blank';
+    a.rel = 'noopener'; a.textContent = d.source_label || 'Source'; sub.appendChild(a); }
+  const foot = $('foot'); foot.textContent = `Narration: Gemini TTS (${d.voice}), paced to ~${Math.round(d.wpm)} wpm at 1×. `;
+  const dl = document.createElement('a'); dl.href = d.mp3; dl.download = ''; dl.textContent = 'Download MP3';
+  foot.appendChild(dl); foot.appendChild(document.createTextNode(' (chapters embedded for podcast apps).'));
+  audio.src = d.mp3;
+  renderChapters();
+  const st = state();
+  audio.playbackRate = st.rate || 1; renderSpeeds();
+  const resume = () => { if (st.t && st.t < (audio.duration || d.duration) - 5) audio.currentTime = st.t;
+                         setCurrent(chapterAt(audio.currentTime)); };
+  if (audio.readyState >= 1) resume(); else audio.addEventListener('loadedmetadata', resume, { once: true });
+  setCurrent(chapterAt(st.t || 0));
+  $('time').textContent = `${fmt(st.t || 0)} / ${fmt(d.duration)}`;
+});
+audio.addEventListener('ratechange', renderSpeeds);
+</script>
+</body>
+</html>
